@@ -12,3 +12,8 @@ libraries:
 - opencv-contrib-python
 
 Place the extracted data set into the data folder
+
+
+# Model Architecture
+<img src="image%20model.png" alt="Thermal model architecture">
+<img src="thermal%20model.png" alt="Thermal model architecture">
