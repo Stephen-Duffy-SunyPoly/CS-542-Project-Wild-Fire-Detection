@@ -8,6 +8,7 @@ import cv2
 
 #find a dedicate device if available
 device = "cuda" if torch.cuda.is_available() else "xpu" if torch.xpu.is_available() else "mps" if torch.mps.is_available() else "cpu"
+#device = "cuda"
 print("using device: ", device)
 
 
@@ -106,7 +107,7 @@ def creatThermalDataLoaders():
     val_dataset = GenericThermalDataset(val_data, val_labels)
     test_dataset = GenericThermalDataset(test_data, test_labels)
 
-    batch_size = 16
+    batch_size = 100
 
     #step4 create the data loaders
     return DataLoader(train_dataset, batch_size=batch_size, shuffle=True), DataLoader(val_dataset, batch_size=batch_size, shuffle=True), DataLoader(test_dataset, batch_size=batch_size, shuffle=True)
