@@ -17,7 +17,7 @@ def test_function(model, dataloader, loss_fn):
 
     with torch.no_grad():
         for x, y in dataloader:
-            device="cuda"
+            device="cuda" if torch.cuda.is_available() else "xpu" if torch.xpu.is_available() else "mps" if torch.mps.is_available() else "cpu"
             x = x.to(dataLoad.device)
             y = y.to(dataLoad.device)
 
