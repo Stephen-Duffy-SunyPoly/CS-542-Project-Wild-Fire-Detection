@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="1440" viewBox="0 0 1000 1440" role="img" aria-labelledby="title description">
+  <title id="title">Thermal image classifier architecture</title>
+  <desc id="description">Single-channel thermal input passes through three convolutional blocks with average pooling, then a fully connected sigmoid classification head.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto">
+      <path d="M1,1 L11,6 L1,11 Z" fill="#475569"/>
+    </marker>
+    <style>
+      text { font-family: Arial, Helvetica, sans-serif; fill: #172033; text-anchor: middle; }
+      .title { font-size: 34px; font-weight: 700; }
+      .label { font-size: 24px; font-weight: 700; }
+      .detail { font-size: 20px; }
+      .small { font-size: 18px; }
+      .input { fill: #f1f5f9; stroke: #64748b; }
+      .trainable { fill: #e9f9ef; stroke: #16a34a; }
+      .pool { fill: #f0fdf4; stroke: #16a34a; }
+      .head { fill: #fff7e6; stroke: #d97706; }
+      .box { stroke-width: 3; rx: 18; }
+      .arrow { stroke: #475569; stroke-width: 3; marker-end: url(#arrow); }
+    </style>
+  </defs>
+  <text class="title" x="500" y="52">Thermal classifier</text>
+
+  <rect class="box input" x="110" y="85" width="780" height="90"/>
+  <text class="label" x="500" y="122">Radiometric thermal image</text>
+  <text class="detail" x="500" y="153">1 × 512 × 640</text>
+  <line class="arrow" x1="500" y1="175" x2="500" y2="215"/>
+
+  <rect class="box trainable" x="110" y="220" width="780" height="100"/>
+  <text class="label" x="500" y="260">Convolution block 1</text>
+  <text class="detail" x="500" y="294">2 × (3×3 convolution + ReLU): 1 → 16 → 16 channels</text>
+  <line class="arrow" x1="500" y1="320" x2="500" y2="355"/>
+
+  <rect class="box pool" x="240" y="360" width="520" height="70"/>
+  <text class="label" x="500" y="404">Average pool 2×2, stride 2</text>
+  <line class="arrow" x1="500" y1="430" x2="500" y2="465"/>
+
+  <rect class="box trainable" x="110" y="470" width="780" height="100"/>
+  <text class="label" x="500" y="510">Convolution block 2</text>
+  <text class="detail" x="500" y="544">2 × (3×3 convolution + ReLU): 16 → 32 → 32 channels</text>
+  <line class="arrow" x1="500" y1="570" x2="500" y2="605"/>
+
+  <rect class="box pool" x="240" y="610" width="520" height="70"/>
+  <text class="label" x="500" y="654">Average pool 2×2, stride 2</text>
+  <line class="arrow" x1="500" y1="680" x2="500" y2="715"/>
+
+  <rect class="box trainable" x="110" y="720" width="780" height="100"/>
+  <text class="label" x="500" y="760">Convolution block 3</text>
+  <text class="detail" x="500" y="794">2 × (3×3 convolution + ReLU): 32 → 32 → 64 channels</text>
+  <line class="arrow" x1="500" y1="820" x2="500" y2="855"/>
+
+  <rect class="box pool" x="240" y="860" width="520" height="70"/>
+  <text class="label" x="500" y="904">Average pool 2×2, stride 2</text>
+  <line class="arrow" x1="500" y1="930" x2="500" y2="965"/>
+
+  <rect class="box input" x="110" y="970" width="780" height="85"/>
+  <text class="label" x="500" y="1007">Flatten</text>
+  <text class="detail" x="500" y="1037">64 × 64 × 80 = 327,680 features</text>
+  <line class="arrow" x1="500" y1="1055" x2="500" y2="1090"/>
+
+  <rect class="box head" x="110" y="1095" width="780" height="100"/>
+  <text class="label" x="500" y="1135">Fully connected: 327,680 → 512 → 128 → 1</text>
+  <text class="detail" x="500" y="1169">ReLU after hidden layers; sigmoid at output</text>
+
+  <text class="small" x="500" y="1260">Green: trainable convolution layers  •  Orange: trainable classifier head</text>
+</svg>

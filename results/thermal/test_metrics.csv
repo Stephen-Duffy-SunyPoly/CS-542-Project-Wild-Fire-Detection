@@ -1,0 +1,2 @@
+model,test_examples,threshold,loss,accuracy,precision,recall,f1_score,roc_auc,true_negative,false_positive,false_negative,true_positive
+thermal,149,0.5,0.10897722484980862,0.9932885906040269,1.0,0.992,0.9959839357429718,0.999,24,0,1,124
