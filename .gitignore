@@ -5,5 +5,3 @@
 /uv.lock
 .idea/
 *.pth
-.vscode/
-*.pyc

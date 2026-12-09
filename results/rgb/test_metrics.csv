@@ -1,2 +1,0 @@
-model,test_examples,threshold,loss,accuracy,precision,recall,f1_score,roc_auc,true_negative,false_positive,false_negative,true_positive
-rgb,149,0.5,0.06979297914409509,0.9731543624161074,1.0,0.968,0.983739837398374,1.0,24,0,4,121

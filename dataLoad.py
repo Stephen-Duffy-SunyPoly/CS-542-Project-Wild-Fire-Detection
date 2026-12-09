@@ -1,147 +1,80 @@
+import numpy
+from tifffile import tifffile
+from torch.utils.data import Dataset, DataLoader
 from pathlib import Path
-
-import cv2
 import numpy as np
 import torch
-import tifffile
-from torch.utils.data import DataLoader, Dataset
+import cv2
 
-
-ROOT = Path(__file__).resolve().parent
-DATA_DIR = ROOT / "data"
-SEED = 67
-
-if torch.cuda.is_available():
-    device = torch.device("cuda")
-elif hasattr(torch, "xpu") and torch.xpu.is_available():
-    device = torch.device("xpu")
-elif hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
-    device = torch.device("mps")
-else:
-    device = torch.device("cpu")
-
-
-def _dataset_root():
-    candidates = (DATA_DIR, DATA_DIR / "CVSubset")
-    for candidate in candidates:
-        if (candidate / "Fire").is_dir() and (candidate / "No Fire").is_dir():
-            return candidate
-
-    expected = " or ".join(str(path) for path in candidates)
-    raise FileNotFoundError(
-        f"Could not find Fire and No Fire folders under {expected}."
-    )
-
-
-def _image_files(class_name, modality, variant):
-    folder = _dataset_root() / class_name / modality / variant
-    if not folder.is_dir():
-        raise FileNotFoundError(f"Dataset folder does not exist: {folder}")
-
-    files = sorted(path for path in folder.iterdir() if path.is_file())
-    if not files:
-        raise FileNotFoundError(f"No image files found in {folder}")
-    return files
-
-
-def _load_rgb_files(files):
-    images = []
-    for path in files:
-        image = cv2.imread(str(path), cv2.IMREAD_COLOR)
-        if image is None:
-            raise ValueError(f"Could not read RGB image: {path}")
-        image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
-        images.append(image)
-    return np.stack(images)
-
-
-def _load_thermal_files(files):
-    images = []
-    for path in files:
-        image = np.asarray(tifffile.imread(path), dtype=np.float32)
-        if image.ndim != 2:
-            raise ValueError(
-                f"Expected a single-channel thermal TIFF, got shape {image.shape} "
-                f"for {path}"
-            )
-        images.append(image)
-    return np.stack(images)
-
-
-def _load_images(modality):
-    if modality == "rgb":
-        variant = "Corrected FOV"
-        load_images = _load_rgb_files
-        folder_modality = "RGB"
-    elif modality == "thermal":
-        variant = "Celsius TIFF"
-        load_images = _load_thermal_files
-        folder_modality = "Thermal"
-    else:
-        raise ValueError(f"Unsupported image modality: {modality}")
-
-    fire_files = _image_files("Fire", folder_modality, variant)
-    no_fire_files = _image_files("No Fire", folder_modality, variant)
-
-    fire_images = load_images(fire_files)
-    no_fire_images = load_images(no_fire_files)
-    if fire_images.shape[1:] != no_fire_images.shape[1:]:
-        raise ValueError(
-            f"{modality} Fire and No Fire images have different shapes: "
-            f"{fire_images.shape[1:]} and {no_fire_images.shape[1:]}"
-        )
-
-    images = np.concatenate((fire_images, no_fire_images), axis=0)
-    labels = np.concatenate(
-        (
-            np.ones(len(fire_images), dtype=np.float32),
-            np.zeros(len(no_fire_images), dtype=np.float32),
-        )
-    )
-    return images, labels
-
-
-def loadRGBImages():
-    return _load_images("rgb")
+#find a dedicate device if available
+device = "cuda" if torch.cuda.is_available() else "xpu" if torch.xpu.is_available() else "mps" if torch.mps.is_available() else "cpu"
+#device = "cuda"
+print("using device: ", device)
 
 
 def loadThermalImages():
-    return _load_images("thermal")
+    noFirePath = Path("data/No Fire/Thermal/Celsius TIFF/")
+    firePath = Path("data/Fire/Thermal/Celsius TIFF/")
+
+    noFireFiles = [noFirePath / f.name for f in noFirePath.iterdir() if f.is_file()]
+    fireFiles = [firePath / f.name for f in firePath.iterdir() if f.is_file()]
+
+    # load the no fire images:
+    noFireImages = tifffile.imread(noFireFiles)
+    noFireClass = np.zeros(len(noFireFiles))
+    # load the fire images:
+    fireImages = tifffile.imread(fireFiles)
+    fireClass = np.ones(len(fireFiles))
 
 
-def trainValTestSplit(data, labels):
-    if len(data) != len(labels):
-        raise ValueError("The number of images must match the number of labels.")
-    if len(data) == 0:
-        raise ValueError("Cannot split an empty dataset.")
+    indices = np.linspace(0, len(fireFiles), len(noFireFiles), endpoint=False, dtype=int)
+    mixed = np.insert(fireImages, indices, noFireImages, axis=0)
+    mixedClass = np.insert(fireClass, indices, noFireClass)
 
-    rng = np.random.default_rng(seed=SEED)
-    split_indices = [[], [], []]
-    for class_label in (0.0, 1.0):
-        class_indices = np.flatnonzero(labels == class_label)
-        if class_indices.size == 0:
-            raise ValueError(f"Dataset contains no examples for label {class_label}.")
+    return mixed, mixedClass
 
-        rng.shuffle(class_indices)
-        train_end = int(class_indices.size * 0.7)
-        validation_end = train_end + int(class_indices.size * 0.1)
-        split_indices[0].extend(class_indices[:train_end])
-        split_indices[1].extend(class_indices[train_end:validation_end])
-        split_indices[2].extend(class_indices[validation_end:])
+def loadRGBImages():
+    noFirePath = Path("data/No Fire/RGB/Corrected FOV/")
+    firePath = Path("data/Fire/RGB/Corrected FOV/")
 
-    indices = [np.asarray(index_list, dtype=np.int64) for index_list in split_indices]
-    return (
-        data[indices[0]],
-        labels[indices[0]],
-        data[indices[1]],
-        labels[indices[1]],
-        data[indices[2]],
-        labels[indices[2]],
-    )
+    noFireFiles = [noFirePath / f.name for f in noFirePath.iterdir() if f.is_file()]
+    fireFiles = [firePath / f.name for f in firePath.iterdir() if f.is_file()]
 
+    # load the no fire images:
+    noFireImages = np.array([cv2.imread(file) for file in noFireFiles], dtype=np.float32)/256
+    noFireClass = np.zeros(len(noFireFiles))
+    # load the fire images:
+    fireImages = np.array([cv2.imread(file) for file in fireFiles], dtype=np.float32)/256
+    fireClass = np.ones(len(fireFiles))
+
+
+    indices = np.linspace(0, len(fireFiles), len(noFireFiles), endpoint=False, dtype=int)
+    mixed = np.insert(fireImages, indices, noFireImages, axis=0)
+    mixedClass = np.insert(fireClass, indices, noFireClass)
+
+    return mixed, mixedClass
+
+def trainValTestSplit(data :np.ndarray, labels: np.ndarray):
+    rng = np.random.default_rng(seed=67)
+    lbls = [1,2,3]
+    split_freq = [0.7,0.1,0.2]
+    split_lbls = rng.choice(lbls, size=data.shape[0], p=split_freq)
+    train_mask = [n == 1 for n in split_lbls]
+    val_mask = [n == 2 for n in split_lbls]
+    test_mask = [n == 3 for n in split_lbls]
+
+    train_data = data[train_mask]
+    val_data = data[val_mask]
+    test_data = data[test_mask]
+
+    train_labels = labels[train_mask]
+    val_labels = labels[val_mask]
+    test_labels = labels[test_mask]
+    return train_data, train_labels, val_data, val_labels, test_data, test_labels
 
 class GenericThermalDataset(Dataset):
     def __init__(self, images, labels):
+        super(GenericThermalDataset, self).__init__()
         self.images = images
         self.labels = labels
 
@@ -149,76 +82,68 @@ class GenericThermalDataset(Dataset):
         return len(self.labels)
 
     def __getitem__(self, index):
-        image = torch.from_numpy(self.images[index]).unsqueeze(0)
-        label = torch.tensor([self.labels[index]], dtype=torch.float32)
-        return image, label
-
+        return torch.from_numpy(self.images[index]).unsqueeze(0).to(device), torch.from_numpy(np.array([self.labels[index]], dtype=np.float32)).to(device)
 
 class GenericRGBDataset(Dataset):
     def __init__(self, images, labels):
+        super(GenericRGBDataset, self).__init__()
         self.images = images
         self.labels = labels
-        self.mean = torch.tensor([0.485, 0.456, 0.406]).view(3, 1, 1)
-        self.std = torch.tensor([0.229, 0.224, 0.225]).view(3, 1, 1)
 
     def __len__(self):
         return len(self.labels)
 
     def __getitem__(self, index):
-        image = torch.from_numpy(self.images[index]).permute(2, 0, 1)
-        image = image.to(torch.float32).div_(255.0)
-        image = (image - self.mean) / self.std
-        label = torch.tensor([self.labels[index]], dtype=torch.float32)
-        return image, label
+        return torch.from_numpy(np.transpose(self.images[index],[2, 0, 1])).to(device), torch.from_numpy(np.array([self.labels[index]], dtype=np.float32)).to(device)
 
+def creatThermalDataLoaders():
+    #step 1 load the data
+    imgs, labels = loadThermalImages()
+    #step 2 create teh splits
+    train_data, train_labels, val_data, val_labels, test_data, test_labels = trainValTestSplit(imgs, labels)
 
-def _create_data_loaders(modality, batch_size):
-    images, labels = _load_images(modality)
-    train_data, train_labels, val_data, val_labels, test_data, test_labels = (
-        trainValTestSplit(images, labels)
-    )
+    #step 3 create the datasets
+    train_dataset = GenericThermalDataset(train_data, train_labels)
+    val_dataset = GenericThermalDataset(val_data, val_labels)
+    test_dataset = GenericThermalDataset(test_data, test_labels)
 
-    dataset_type = GenericRGBDataset if modality == "rgb" else GenericThermalDataset
-    train_dataset = dataset_type(train_data, train_labels)
-    val_dataset = dataset_type(val_data, val_labels)
-    test_dataset = dataset_type(test_data, test_labels)
+    batch_size = 100
 
-    generator = torch.Generator().manual_seed(SEED)
-    return (
-        DataLoader(train_dataset, batch_size=batch_size, shuffle=True, generator=generator),
-        DataLoader(val_dataset, batch_size=batch_size, shuffle=False),
-        DataLoader(test_dataset, batch_size=batch_size, shuffle=False),
-    )
+    #step4 create the data loaders
+    return DataLoader(train_dataset, batch_size=batch_size, shuffle=True), DataLoader(val_dataset, batch_size=batch_size, shuffle=True), DataLoader(test_dataset, batch_size=batch_size, shuffle=True)
 
+def createRGBDataLoaders():
+    #step 1 load the data
+    imgs, labels = loadRGBImages()
+    #step 2 create teh splits
+    train_data, train_labels, val_data, val_labels, test_data, test_labels = trainValTestSplit(imgs, labels)
 
-def createRGBDataLoaders(batch_size=16):
-    return _create_data_loaders("rgb", batch_size)
+    #step 3 create the datasets
+    train_dataset = GenericRGBDataset(train_data, train_labels)
+    val_dataset = GenericRGBDataset(val_data, val_labels)
+    test_dataset = GenericRGBDataset(test_data, test_labels)
 
+    batch_size = 16
 
-def createThermalDataLoaders(batch_size=4):
-    return _create_data_loaders("thermal", batch_size)
+    #step4 create the data loaders
+    return DataLoader(train_dataset, batch_size=batch_size, shuffle=True), DataLoader(val_dataset, batch_size=batch_size, shuffle=True), DataLoader(test_dataset, batch_size=batch_size, shuffle=True)
 
+thermal_train_data_loader:DataLoader
+thermal_validation_data_loader:DataLoader
+thermal_test_data_loader:DataLoader
 
-thermal_train_data_loader = None
-thermal_validation_data_loader = None
-thermal_test_data_loader = None
-rgb_train_data_loader = None
-rgb_validation_data_loader = None
-rgb_test_data_loader = None
+rgb_train_data_loader:DataLoader
+rgb_validation_data_loader:DataLoader
+rgb_test_data_loader:DataLoader
 
+"""Load the thermal images as ready to use data loaders
+"""
+def loadThermalData():
+    global thermal_train_data_loader, thermal_validation_data_loader, thermal_test_data_loader
+    thermal_train_data_loader, thermal_validation_data_loader, thermal_test_data_loader = creatThermalDataLoaders()
 
-def loadThermalData(batch_size=4):
-    global thermal_train_data_loader, thermal_validation_data_loader
-    global thermal_test_data_loader
-    (
-        thermal_train_data_loader,
-        thermal_validation_data_loader,
-        thermal_test_data_loader,
-    ) = createThermalDataLoaders(batch_size)
-
-
-def loadRGBData(batch_size=16):
+"""Load the rgb images as ready to use data loaders
+"""
+def loadRGBData():
     global rgb_train_data_loader, rgb_validation_data_loader, rgb_test_data_loader
-    rgb_train_data_loader, rgb_validation_data_loader, rgb_test_data_loader = (
-        createRGBDataLoaders(batch_size)
-    )
+    rgb_train_data_loader, rgb_validation_data_loader, rgb_test_data_loader = createRGBDataLoaders()

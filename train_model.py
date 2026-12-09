@@ -1,151 +1,189 @@
-import argparse
-from pathlib import Path
-
+from thermalModel import ThermalModel
+from imageModel import ImageModel
+import dataLoad
 import torch
 from torch import nn
+import torchmetrics
+from torchmetrics import Precision
+from torchmetrics.classification import BinaryPrecision, BinaryRecall, BinaryF1Score, BinaryAccuracy, BinaryConfusionMatrix, BinaryROC
 
-import dataLoad
-from model_utils import create_model, evaluate_model
-from reporting import save_training_artifacts
+def test_function(model, dataloader, loss_fn):
+    model.eval()
 
-
-ROOT = Path(__file__).resolve().parent
-DEFAULT_EPOCHS = {"rgb": 5, "thermal": 100}
-DEFAULT_BATCH_SIZES = {"rgb": 16, "thermal": 4}
-
-
-def train_one_epoch(model, dataloader, loss_fn, optimizer):
-    model.train()
     total_loss = 0.0
-    total_examples = 0
+    correct = 0
+    total_acc = 0
+    total_losses = 0
 
-    for images, labels in dataloader:
-        images = images.to(dataLoad.device)
-        labels = labels.to(dataLoad.device)
+    with torch.no_grad():
+        for x, y in dataloader:
+            device="cuda" if torch.cuda.is_available() else "xpu" if torch.xpu.is_available() else "mps" if torch.mps.is_available() else "cpu"
+            x = x.to(dataLoad.device)
+            y = y.to(dataLoad.device)
 
+            y_pred = model(x)
+            
+            total_loss += loss_fn(y_pred, y).item()
+
+            predicted = torch.threshold(y_pred.data, 0.5, 0)
+            predicted_neg = torch.threshold(-y_pred.data, -0.5, -1)
+            predicted = -predicted_neg # this just sets them as binary labels
+            
+
+
+            correct += (predicted == y).sum().item()
+            
+            # print(predicted.cpu(), y.cpu(), (predicted == y).sum().cpu())
+            total_acc += y.size(0)
+            total_losses += 1
+
+    loss = total_loss / total_losses
+
+    accuracy = 100 * correct / total_acc
+    print(y)
+    print(predicted)
+    #precision = Precision(task='binary', average='macro', num_classes=2)
+    acc_met = BinaryAccuracy().to(device)
+    precision_met = BinaryPrecision().to(device)
+    recall_met = BinaryRecall().to(device)
+    f1_met = BinaryF1Score().to(device)
+    cm_met = BinaryConfusionMatrix().to(device)    
+    rocmetric = BinaryROC().to(device)
+    
+    
+    accuracy = acc_met(predicted, y)
+    precision = precision_met(predicted, y)
+    recall = recall_met(predicted, y)
+    f1_score = f1_met(predicted, y)
+    cm = cm_met(predicted, y)
+    #rocmetric.update(predicted, y)
+    roc=1
+    acc = acc_met.compute() 
+    
+    return loss, acc, precision, recall, f1_score, cm, roc
+
+
+def model_training_function_single_pass(model, dataloader, loss_fn, optimizer):
+    model.train()  # set the model to training mode
+
+    total_loss = 0.0
+    correct = 0
+    total = 0
+
+    for batch, (x, y) in enumerate(dataloader):
+        # ensure the training data is on the correct device
+        x = x.to(dataLoad.device)
+        y = y.to(dataLoad.device)
+
+        # zero the optimiser
         optimizer.zero_grad()
-        predictions = model(images)
-        loss = loss_fn(predictions, labels)
-        loss.backward()
-        optimizer.step()
+        # genraete the predictions
+        y_pred = model(x)
 
-        batch_size = labels.numel()
-        total_loss += loss.item() * batch_size
-        total_examples += batch_size
+        loss = loss_fn(y_pred, y)  # calculate the loss
+        loss.backward()  # update the weights (back propagation)
+        optimizer.step()  # set the optimiser
 
-    if total_examples == 0:
-        raise ValueError("Cannot train with an empty data loader.")
-    return total_loss / total_examples
+        total_loss += loss.item() * x.size(0)  # add to total loss
 
+        total += y.size(0)
 
-def parse_args():
-    parser = argparse.ArgumentParser(description="Train a wildfire image classifier.")
-    parser.add_argument(
-        "--model",
-        choices=("rgb", "thermal"),
-        default="rgb",
-        help="Input modality to train (default: rgb).",
-    )
-    parser.add_argument(
-        "--epochs",
-        type=int,
-        help="Number of training epochs (defaults to the model's configured value).",
-    )
-    parser.add_argument(
-        "--batch-size",
-        type=int,
-        help="Batch size (defaults to the model's configured value).",
-    )
-    parser.add_argument(
-        "--learning-rate",
-        type=float,
-        default=0.0001,
-        help="Adam learning rate (default: 0.0001).",
-    )
-    parser.add_argument(
-        "--output",
-        type=Path,
-        help="Checkpoint path (defaults to <model>_model.pth in the project folder).",
-    )
-    parser.add_argument(
-        "--results-dir",
-        type=Path,
-        help="Directory for training history and figures (defaults to results/<model>).",
-    )
-    args = parser.parse_args()
-
-    if args.epochs is not None and args.epochs <= 0:
-        parser.error("--epochs must be greater than zero.")
-    if args.batch_size is not None and args.batch_size <= 0:
-        parser.error("--batch-size must be greater than zero.")
-    if args.learning_rate <= 0:
-        parser.error("--learning-rate must be greater than zero.")
-    return args
+        # if batch % 10 == 0:
+        #     print(f"Batch {batch}: Loss {loss}")
+    total_loss = total_loss / total
+    return total_loss
 
 
-def main():
-    args = parse_args()
-    epochs = args.epochs or DEFAULT_EPOCHS[args.model]
-    batch_size = args.batch_size or DEFAULT_BATCH_SIZES[args.model]
-    output_path = args.output or ROOT / f"{args.model}_model.pth"
-    results_dir = args.results_dir or ROOT / "results" / args.model
+class ModelTrainer:
+    def __init__(self, model, data_loader, name, lr=0.01, epochs=100):
+        self.model = model
+        self.epochs = epochs
+        self.learning_rate = lr
+        self.loss_fn = nn.BCELoss()
+        #build an optimizer that only modifies components that are not frozen
+        self.optimizer = torch.optim.Adam(filter(lambda p: p.requires_grad, self.model.parameters()), lr=self.learning_rate)
+        self.data_loader = data_loader
+        self.name = name
 
-    torch.manual_seed(dataLoad.SEED)
-    if torch.cuda.is_available():
-        torch.cuda.manual_seed_all(dataLoad.SEED)
+    def train(self, validation_data_loader=None):
+        for epoch in range(self.epochs):
+            loss = model_training_function_single_pass(self.model, self.data_loader, self.loss_fn, self.optimizer)
+            print("EEEP ", epoch, " loss: ", loss)
+            if epoch != 0 and epoch % 100 != 0:
+                _, train_acc, train_prec, train_rec, train_f1, train_cm, roc = test_function(self.model, self.data_loader, self.loss_fn)
+                print("train accuracy: ", train_acc.item(), "train precision: ", train_prec.item(), "train recall: ", train_rec, "train f1:", train_f1.item())
+                print("train cm: ")
+                print(train_cm)
+                if validation_data_loader is not None:
+                    _, val_acc, val_prec, val_rec, val_f1, val_cm, roc = test_function(self.model, validation_data_loader, self.loss_fn)
+                    print("validation accuracy: ", val_acc.item(), "Validation precision: ", val_prec.item(), "validation rec: ", val_rec.item(), "Validation F1: ", val_f1.item())
+                    print("cm: ") 
+                    print(val_cm)
+            else: 
+                torch.save(self.model.state_dict(), self.name + "_model_t_" + str(epoch) + ".pth")
+                print("saved: " + self.name + "_model_t_" + str(epoch) + ".pth")
 
-    if args.model == "rgb":
-        train_loader, validation_loader, _ = dataLoad.createRGBDataLoaders(
-            batch_size=batch_size
-        )
+
+def load_thermal_model(create=False):
+    model = None
+    if create:
+        model = ThermalModel().to(dataLoad.device)
     else:
-        train_loader, validation_loader, _ = dataLoad.createThermalDataLoaders(
-            batch_size=batch_size
-        )
+        model = ThermalModel()
+        model.load_state_dict(torch.load('thermal_model.pth', map_location=torch.device('cpu')))
+        # this allows for it to run on a device different than the one it was trained on
+        model = model.to(dataLoad.device)
+    return model
 
-    model = create_model(args.model, pretrained=True)
-    loss_fn = nn.BCELoss()
-    optimizer = torch.optim.Adam(
-        (parameter for parameter in model.parameters() if parameter.requires_grad),
-        lr=args.learning_rate,
-    )
+def load_Image_model(create=False):
+    model = None
+    if create:
+        model = ImageModel().to(dataLoad.device)
+    else:
+        model = ImageModel()
+        model.load_state_dict(torch.load('image_model.pth', map_location=torch.device('cpu')))
+        # this allows for it to run on a device different than the one it was trained on
+        model = model.to(dataLoad.device)
+    return model
 
-    print(f"Training {args.model} model on {dataLoad.device}.")
-    print(f"Train examples: {len(train_loader.dataset)}")
-    print(f"Validation examples: {len(validation_loader.dataset)}")
+to_train="image"
 
-    history = []
-    for epoch in range(1, epochs + 1):
-        train_loss = train_one_epoch(model, train_loader, loss_fn, optimizer)
-        validation = evaluate_model(model, validation_loader, loss_fn)
-        history.append(
-            {
-                "epoch": epoch,
-                "train_loss": train_loss,
-                "validation_loss": validation["loss"],
-                "validation_accuracy": validation["accuracy"],
-                "validation_precision": validation["precision"],
-                "validation_recall": validation["recall"],
-                "validation_f1": validation["f1_score"],
-            }
-        )
-        print(
-            f"Epoch {epoch}/{epochs} | "
-            f"train loss: {train_loss:.4f} | "
-            f"validation loss: {validation['loss']:.4f} | "
-            f"validation accuracy: {validation['accuracy']:.4f} | "
-            f"validation precision: {validation['precision']:.4f} | "
-            f"validation recall: {validation['recall']:.4f} | "
-            f"validation F1: {validation['f1_score']:.4f}"
-        )
+if __name__ == '__main__':
+    if to_train == "thermal":
+        dataLoad.loadThermalData()
+        thermal_model = load_thermal_model(True)
 
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    torch.save(model.state_dict(), output_path)
-    print(f"Saved checkpoint to {output_path}")
-    history_path, figure_path = save_training_artifacts(history, results_dir)
-    print(f"Saved training history to {history_path}")
-    print(f"Saved training figure to {figure_path}")
+        model_trainer = ModelTrainer(thermal_model, dataLoad.thermal_train_data_loader,"thermal", 0.0001, 100)
+        model_trainer.train(validation_data_loader=dataLoad.thermal_validation_data_loader)
+        torch.save(thermal_model.state_dict(), "thermal_model.pth")
+        print("done, saved thermal_model.pth")
+        _, train_acc, train_prec, train_recall, train_f1, train_cm, roc = test_function(thermal_model, dataLoad.thermal_train_data_loader, nn.BCELoss())
+        print("train accuracy: ", train_acc.item(), "train precision: ", train_prec.item(), "train recall: ", train_recall.item(), "train_f1: ", train_f1.item())
+        _, val_acc, val_prec, val_recall, val_f1, val_cm, roc = test_function(thermal_model, dataLoad.thermal_validation_data_loader, nn.BCELoss())
+        print("val cm: ")
+        print(val_cm)
+        print("validation accuracy: ", val_acc.item(), "val precision: ", val_prec.item(), "val recall: ", val_recall.item(), "val_f1: ", val_f1.item())
+        _, test_acc, test_prec, test_recall, test_f1, test_cm, roc = test_function(thermal_model, dataLoad.thermal_test_data_loader, nn.BCELoss())
+        print("test accuracy: ", test_acc.item(), "test precision: ", test_prec.item(), "test recall: ", test_recall.item(), "test f1: ", test_f1.item())
+        print("test cm: ")
+        print(test_cm)
 
+    elif to_train == "image":
+        dataLoad.loadRGBData()
+        image_model = load_Image_model(True)
 
-if __name__ == "__main__":
-    main()
+        model_trainer = ModelTrainer(image_model, dataLoad.rgb_train_data_loader, "image", 0.0001, 5)
+        model_trainer.train(validation_data_loader=dataLoad.rgb_validation_data_loader)
+        torch.save(image_model.state_dict(), "image_model.pth")
+        print("done, saved image_model.pth")
+        _, train_acc, train_prec, train_recall, train_f1, train_cm, roc = test_function(image_model, dataLoad.rgb_train_data_loader, nn.BCELoss())
+        print("train accuracy: ", train_acc.item(), "train precision: ", train_prec.item(), "train recall: ", train_recall.item(), "train_f1: ", train_f1.item())
+        _, val_acc, val_prec, val_recall, val_f1, val_cm, roc = test_function(image_model, dataLoad.rgb_validation_data_loader, nn.BCELoss())
+        print("validation accuracy: ", val_acc.item(), "val precision: ", val_prec.item(), "val recall: ", val_recall.item(), "val_f1: ", val_f1.item())
+        _, test_acc, test_prec, test_recall, test_f1, test_cm, roc = test_function(image_model, dataLoad.rgb_test_data_loader, nn.BCELoss())
+        print("test accuracy: ", test_acc.item(), "test precision: ", test_prec.item(), "test recall: ", test_recall.item(), "test f1: ", test_f1.item())
+        #fig, _ = roc.plot(score=True)
+        #plot.show(fig)
+        
+        print("test cm: ")
+        print(test_cm)
