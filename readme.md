@@ -1,5 +1,7 @@
 # CS 542 Wildfire Image Classification
 
+**Authors**: Josh Baldwin, Stephen Duffy, Jared Winkens
+
 This project trains convolutional neural networks to classify UAV images as
 **Fire** or **No Fire** using RGB or radiometric thermal images from the
 [FLAME 3 dataset](https://ieee-dataport.org/open-access/flame-3-radiometric-thermal-uav-imagery-wildfire-management).
